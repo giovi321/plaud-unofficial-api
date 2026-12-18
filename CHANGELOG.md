@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-18
+
+### Fixed
+- **A token Plaud revokes early is replaced on the spot.** The CLI re-minted
+  a token only when its `exp` was near, so when Plaud refused a token with
+  hours left (HTTP 401), every unattended run failed until someone logged in
+  again. With stored credentials, the client now logs in again on the first
+  401, saves the new token and repeats the request once.
+
 ## [2.3.1] - 2026-10-02
 
 ### Fixed
