@@ -341,8 +341,18 @@ _BROWSER_HEADERS = {
 class PlaudClient:
     """HTTP client for the Plaud.ai API."""
 
-    def __init__(self, token: str, api_base: str = API_BASE, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        token: str,
+        api_base: str = API_BASE,
+        timeout: float = 30.0,
+        reauth: Callable[[], str] | None = None,
+    ) -> None:
         self._token = _normalize_token(token)
+        # reauth mints a new token. It is called at most once per client, on
+        # the first 401: Plaud can revoke a session before the token's exp,
+        # and the exp-based refresh in the CLI never notices that.
+        self._reauth = reauth
         base = api_base.rstrip("/")
         # When left at the default discovery host, route to the account's
         # regional host derived from the token. An explicit override (set via
@@ -364,6 +374,21 @@ class PlaudClient:
     def close(self) -> None:
         self._http.close()
 
+    def _renew_token(self) -> bool:
+        """Mint a new token after a 401, once per client. True when renewed."""
+        reauth, self._reauth = self._reauth, None
+        if reauth is None:
+            return False
+        try:
+            token = _normalize_token(reauth())
+        except PlaudApiError:
+            return False
+        if not token or token == self._token:
+            return False
+        self._token = token
+        self._http.headers["Authorization"] = f"Bearer {token}"
+        return True
+
     def __enter__(self) -> "PlaudClient":
         return self
 
@@ -375,6 +400,8 @@ class PlaudClient:
             resp = _send_with_retry(lambda: self._http.get(f"{self._base}{path}"))
         except httpx.RequestError as exc:
             raise PlaudApiError("network", f"Network error: {exc}") from exc
+        if resp.status_code == 401 and self._renew_token():
+            return self._get(path, _redirected=_redirected)
         if resp.status_code >= 400:
             cat = _map_status_category(resp.status_code)
             raise PlaudApiError(cat, f"HTTP {resp.status_code}", status=resp.status_code)
@@ -393,6 +420,8 @@ class PlaudClient:
             )
         except httpx.RequestError as exc:
             raise PlaudApiError("network", f"Network error: {exc}") from exc
+        if resp.status_code == 401 and self._renew_token():
+            return self._post(path, json_body, _redirected=_redirected)
         if resp.status_code >= 400:
             cat = _map_status_category(resp.status_code)
             raise PlaudApiError(cat, f"HTTP {resp.status_code}", status=resp.status_code)

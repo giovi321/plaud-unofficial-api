@@ -58,8 +58,25 @@ def _require_token(token_opt: str | None) -> str:
     return token
 
 
+def _reauth_with_credentials() -> str:
+    """Mint and store a new token from the stored credentials.
+
+    Used by the client when the API answers 401 although the token has not
+    reached its exp: Plaud revokes sessions server-side (seen 2026-12-18, a
+    token with 22 h left was refused), and the exp check never sees that.
+    """
+    email, password = cfg.get_credentials()
+    if not (email and password):
+        raise plaud_api.PlaudApiError("auth", "No stored credentials to re-mint a token.")
+    token = plaud_api.authenticate(email, password)
+    cfg.save_token(token)
+    return token
+
+
 def _make_client(token: str) -> plaud_api.PlaudClient:
-    return plaud_api.PlaudClient(token=token, api_base=cfg.get_api_base())
+    email, password = cfg.get_credentials()
+    reauth = _reauth_with_credentials if email and password else None
+    return plaud_api.PlaudClient(token=token, api_base=cfg.get_api_base(), reauth=reauth)
 
 
 def _fmt_ms(ms: int) -> str:
@@ -90,7 +107,7 @@ def _fmt_ts(ms: int) -> str:
 # ---------------------------------------------------------------------------
 
 @click.group()
-@click.version_option("2.3.1", prog_name="plaud")
+@click.version_option("2.3.2", prog_name="plaud")
 @click.option(
     "--config", "config_path",
     type=click.Path(dir_okay=False),
